@@ -1,0 +1,1428 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Canvas de Texto — Editor v3</title>
+  <style>
+    :root{
+      color-scheme: dark;
+      --bg:#0b0b0d; --bg-2:#0f1013;
+      --panel:rgba(255,255,255,.06); --panel-strong:rgba(255,255,255,.10);
+      --stroke:rgba(255,255,255,.12);
+      --text:rgba(255,255,255,.92); --text-dim:rgba(255,255,255,.70); --text-muted:rgba(255,255,255,.55);
+      --accent:#0A84FF; --accent-2:#5E5CE6;
+      --dur:.25s; --ease:cubic-bezier(.2,.7,.2,1);
+      --code-font: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace;
+      --font-size:14px; --editor-font-size:10px; --line-height:1.55; --editor-padding: clamp(8px, 1.5vw, 16px);
+      --gutter-w:48px; --mini-w:120px;
+      /* LiquidGlass tuning */
+      --lg-blur:12px; --lg-sat:150%; --lg-contrast:1.04; 
+      --lg-highlight:rgba(255,255,255,.45);
+      --lg-highlight-strong:rgba(255,255,255,.65);
+      --lg-highlight-subtle:rgba(255,255,255,.25);
+      --lg-edge:rgba(255,255,255,.20); 
+      --lg-edge-dark:rgba(0,0,0,.35);
+      --lg-reflex-light:1; --lg-reflex-dark:1;
+    }
+    @media (prefers-reduced-motion: reduce){ :root{ --dur:0s } *{ animation:none!important; transition:none!important } }
+
+    html,body{height:100%}
+    body{margin:0;overflow:hidden;color:var(--text);font:400 var(--font-size)/var(--line-height) var(--code-font);background:var(--bg)}
+    body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;background:
+      radial-gradient(120vh 80vh at 80% -10%, rgba(10,132,255,0.10), transparent 60%),
+      radial-gradient(110vh 70vh at -10% -20%, rgba(94,92,230,0.08), transparent 55%),
+      linear-gradient(180deg, var(--bg), var(--bg-2));background-size:100% 100%;background-repeat:no-repeat;background-attachment:fixed}
+    body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-image:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAPElEQVR4nO3QMQEAAAgDIN8/9E0gY0oYj8q6CwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANw8g1gAAU6l8mEAAAAASUVORK5CYII=');opacity:.06;image-rendering:pixelated}
+
+    /* ===== Layout ===== */
+    .layout{display:grid;grid-template-rows:48px 1fr 28px;height:100svh;min-height:0}
+    .editor-shell,.editor-wrap,#editor,.gutter,.minimap{min-height:0}
+
+    /* LiquidGlass surface helper */
+    .lg-surface{background:color-mix(in oklab, var(--bg), white 6%);
+      backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+      -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) contrast(var(--lg-contrast));
+      border:1px solid var(--stroke);
+      box-shadow:
+        inset 0 0 0 1px color-mix(in oklab, var(--lg-highlight), transparent 70%),
+        0 1px 8px rgba(0,0,0,.18)
+    }
+
+    header.toolbar{display:flex;align-items:center;gap:6px;padding:0 8px;font-size:13px}
+    header.toolbar{border-bottom:1px solid var(--stroke)}
+    header.toolbar{background:color-mix(in oklab, var(--bg), white 6%);
+      backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%)}
+
+    .brand{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
+    .brand-dot{width:7px;height:7px;border-radius:999px;background:linear-gradient(180deg,var(--accent),var(--accent-2));box-shadow:0 0 0 2px color-mix(in oklab, var(--accent), transparent 70%)}
+    .spacer{flex:1}
+
+    .btn{ -webkit-tap-highlight-color:transparent; display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;background:var(--panel);color:var(--text);border:1px solid var(--stroke);border-radius:8px;cursor:pointer;transition:transform var(--dur) var(--ease),background var(--dur) var(--ease),border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);font-size:12px}
+    .btn:hover{background:var(--panel-strong)}
+    .btn:active{transform:translateY(1px) scale(.99)}
+    .btn-icon{padding:0 6px}
+    .btn svg{width:16px;height:16px;opacity:.9}
+    /* pressed state */
+    .btn[aria-pressed="true"]{background:color-mix(in oklab, var(--accent), transparent 90%);border-color:color-mix(in oklab, var(--accent), black 40%); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent), transparent 80%)}
+
+    /* Font Controls */
+    .font-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px;
+      background: color-mix(in oklab, var(--bg), white 4%);
+      border: 1px solid var(--stroke);
+      border-radius: 10px;
+      
+      /* Liquid Glass Effect */
+      backdrop-filter: blur(8px) saturate(130%) brightness(1.08);
+      -webkit-backdrop-filter: blur(8px) saturate(130%) brightness(1.08);
+      box-shadow: 
+        inset 0 1px 0 rgba(255,255,255,0.12),
+        inset 1px 0 0 rgba(255,255,255,0.08),
+        inset 0 -1px 0 rgba(0,0,0,0.08),
+        0 1px 3px rgba(0,0,0,0.1);
+    }
+    
+    .font-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 6px;
+      background: transparent;
+      border: 1px solid transparent;
+      transition: all 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    
+    .font-btn:hover {
+      background: color-mix(in oklab, var(--panel), white 8%);
+      border-color: color-mix(in oklab, var(--stroke), white 20%);
+      transform: translateY(-1px) scale(1.05);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+    
+    .font-btn:active {
+      transform: translateY(0) scale(0.95);
+      background: color-mix(in oklab, var(--panel), white 4%);
+    }
+    
+    .font-btn svg {
+      width: 12px;
+      height: 12px;
+      opacity: 0.85;
+    }
+    
+    .font-size-display {
+      min-width: 20px;
+      padding: 0 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-dim);
+      text-align: center;
+      line-height: 1.2;
+      font-family: var(--code-font);
+      user-select: none;
+      transition: all 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    
+    .font-size-display.changed {
+      color: var(--accent);
+      transform: scale(1.1);
+    }
+
+    .progress{position:fixed;top:0;left:0;height:3px;width:0%;z-index:9;background:linear-gradient(90deg,var(--accent),var(--accent-2));box-shadow:0 0 12px color-mix(in oklab, var(--accent), transparent 40%)}
+
+    /* Editor shell */
+    .editor-shell{display:grid;grid-template-columns:0px 1fr 0px;height:100%;position:relative}
+    .editor-shell.lines-on{grid-template-columns:var(--gutter-w) 1fr 0px}
+    .editor-shell.minimap-on{grid-template-columns:0px 1fr var(--mini-w)}
+    .editor-shell.lines-on.minimap-on{grid-template-columns:var(--gutter-w) 1fr var(--mini-w)}
+
+    .gutter{position:relative;overflow:hidden;border-right:1px solid var(--stroke);background:color-mix(in oklab, var(--bg), white 3%);font:400 var(--editor-font-size)/var(--line-height) var(--code-font);text-align:right;padding:var(--editor-padding) 6px var(--editor-padding) 4px;user-select:none;scrollbar-width:none;-ms-overflow-style:none;width:0;min-width:0}
+    .gutter::-webkit-scrollbar{display:none}
+    .gutter .ln{opacity:.6;padding:0 3px;line-height:inherit;transition:opacity var(--dur) var(--ease),color var(--dur) var(--ease),background var(--dur) var(--ease);white-space:nowrap;border-radius:4px}
+    .gutter .ln:hover{opacity:.9}
+    .gutter .ln.current{opacity:1;color:var(--accent);background:color-mix(in oklab, var(--accent), transparent 90%);font-weight:600}
+    .editor-shell.lines-on .gutter{width:auto;min-width:var(--gutter-w)}
+    
+    /* Gutter pode rolar (barra invisível) – JS sincroniza com o editor */
+    .editor-shell.lines-on .gutter {
+      overflow-y: auto;
+    }
+    .editor-shell.lines-on .gutter::-webkit-scrollbar{ display:none }
+    .editor-shell.lines-on .gutter{ scrollbar-width:none }
+
+    .editor-wrap{position:relative;overflow:hidden}
+    #editor{box-sizing:border-box;width:100%;height:100%;padding:var(--editor-padding);border:0;outline:none;resize:none;background:transparent;color:var(--text);font:400 var(--editor-font-size)/var(--line-height) var(--code-font);caret-color:var(--accent);tab-size:2;white-space:pre;overflow:auto;scrollbar-color:var(--panel-strong) transparent;scrollbar-width:thin;contain:content}
+
+    .minimap{position:relative;border-left:1px solid var(--stroke);background:color-mix(in oklab, var(--bg), white 3%);overflow:hidden;user-select:none}
+    .minimap pre{margin:0;padding:var(--editor-padding) 4px;font:400 2px/2px var(--code-font);opacity:.6;white-space:pre;pointer-events:none}
+
+    /* LiquidGlass Lens for minimap viewport */
+    .mini-viewport{
+      position:absolute;
+      left:4px;
+      right:4px;
+      border-radius:12px;
+      pointer-events:auto;
+      cursor:grab;
+      
+      /* Ultra-transparent glass background */
+      background: 
+        radial-gradient(ellipse 80% 60% at 25% 20%, rgba(255,255,255,0.15), transparent 70%),
+        radial-gradient(ellipse 60% 80% at 75% 80%, rgba(255,255,255,0.08), transparent 60%),
+        rgba(255,255,255,0.03);
+      
+      /* Minimal glass border */
+      border: 1px solid rgba(255,255,255,0.12);
+      
+      /* Glass lens effect with refraction */
+      box-shadow: 
+        /* Sharp inner highlight edge */
+        inset 0 1px 0 0 rgba(255,255,255,0.25),
+        inset 1px 0 0 0 rgba(255,255,255,0.15),
+        
+        /* Curved glass reflection */
+        inset 2px 2px 4px -2px rgba(255,255,255,0.2),
+        inset -1px -1px 3px -1px rgba(255,255,255,0.1),
+        
+        /* Bottom lens refraction */
+        inset 0 -1px 0 0 rgba(0,0,0,0.1),
+        inset -1px 0 0 0 rgba(0,0,0,0.05),
+        
+        /* Subtle depth shadow */
+        inset 0 -2px 8px -3px rgba(0,0,0,0.08),
+        
+        /* External lens shadow */
+        0 1px 3px -1px rgba(0,0,0,0.15),
+        0 2px 8px -2px rgba(0,0,0,0.1);
+      
+      /* Crystal clear backdrop filter */
+      backdrop-filter: blur(2px) saturate(120%) brightness(1.1);
+      -webkit-backdrop-filter: blur(2px) saturate(120%) brightness(1.1);
+      
+      /* Smooth lens transitions */
+      transition: 
+        background 200ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        box-shadow 200ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        border-color 200ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        transform 120ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    
+    .mini-viewport:hover{
+      /* Enhanced lens clarity on hover */
+      background: 
+        radial-gradient(ellipse 80% 60% at 25% 20%, rgba(255,255,255,0.2), transparent 70%),
+        radial-gradient(ellipse 60% 80% at 75% 80%, rgba(255,255,255,0.12), transparent 60%),
+        rgba(255,255,255,0.05);
+      
+      border-color: rgba(255,255,255,0.18);
+      
+      box-shadow: 
+        /* Brighter edge highlights */
+        inset 0 1px 0 0 rgba(255,255,255,0.35),
+        inset 1px 0 0 0 rgba(255,255,255,0.22),
+        
+        /* Enhanced glass curvature */
+        inset 2px 2px 4px -2px rgba(255,255,255,0.28),
+        inset -1px -1px 3px -1px rgba(255,255,255,0.15),
+        
+        /* Defined lens edges */
+        inset 0 -1px 0 0 rgba(0,0,0,0.12),
+        inset -1px 0 0 0 rgba(0,0,0,0.08),
+        
+        /* Slight floating effect */
+        0 2px 6px -1px rgba(0,0,0,0.18),
+        0 4px 12px -2px rgba(0,0,0,0.12);
+      
+      /* Enhanced lens optics */
+      backdrop-filter: blur(3px) saturate(130%) brightness(1.15);
+      -webkit-backdrop-filter: blur(3px) saturate(130%) brightness(1.15);
+      
+      transform: translateY(-1px);
+    }
+    
+    .mini-viewport:active{
+      cursor:grabbing;
+      transform: translateY(0px) scale(0.99);
+      
+      /* Pressed lens effect */
+      background: 
+        radial-gradient(ellipse 80% 60% at 25% 20%, rgba(255,255,255,0.12), transparent 70%),
+        radial-gradient(ellipse 60% 80% at 75% 80%, rgba(255,255,255,0.06), transparent 60%),
+        rgba(255,255,255,0.02);
+      
+      border-color: rgba(255,255,255,0.1);
+      
+      box-shadow: 
+        /* Reduced highlights when pressed */
+        inset 0 1px 0 0 rgba(255,255,255,0.18),
+        inset 1px 0 0 0 rgba(255,255,255,0.1),
+        
+        /* Compressed glass effect */
+        inset 1px 1px 3px -1px rgba(255,255,255,0.15),
+        inset 0 -1px 2px -1px rgba(0,0,0,0.08),
+        
+        /* Minimal shadow when pressed */
+        0 1px 2px -1px rgba(0,0,0,0.12);
+      
+      /* Focused lens clarity */
+      backdrop-filter: blur(1px) saturate(110%) brightness(1.05);
+      -webkit-backdrop-filter: blur(1px) saturate(110%) brightness(1.05);
+    }
+    @supports not (backdrop-filter: blur(2px)){
+      .mini-viewport{
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(255,255,255,0.15);
+      }
+      .mini-viewport:hover{
+        background: rgba(255,255,255,0.12);
+      }
+    }
+    @media (prefers-contrast: more){
+      .mini-viewport{box-shadow:none;border-color: color-mix(in oklab, var(--accent), black 55%)}
+    }
+
+    footer.status{display:flex;align-items:center;gap:8px;padding:0 8px;border-top:1px solid var(--stroke);background:color-mix(in oklab, var(--bg), white 5%);font-size:11px;color:var(--text-muted)}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 6px;border:1px solid var(--stroke);background:var(--panel);border-radius:999px;font-size:10px}
+    .sep{width:1px;height:12px;background:var(--stroke)}
+
+    dialog{background:color-mix(in oklab, var(--bg), white 6%);color:var(--text);border:1px solid var(--stroke);border-radius:16px;backdrop-filter:saturate(140%) blur(16px);-webkit-backdrop-filter:saturate(140%) blur(16px)}
+    dialog::backdrop{background:rgba(0,0,0,.45)}
+
+    dialog#settings{width:min(96vw, 680px);padding:14px 14px 10px}
+    .settings-grid{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+    .settings-grid h3{grid-column:1/-1;margin:0 0 6px;font-weight:700}
+    .settings-grid label{color:var(--text-dim)}
+    .settings-grid input[type=range]{width:260px}
+    .switch{position:relative;width:44px;height:24px;background:var(--panel);border:1px solid var(--stroke);border-radius:999px;cursor:pointer}
+    .switch[aria-checked="true"]{background:color-mix(in oklab, var(--accent), white 8%);border-color:color-mix(in oklab, var(--accent), black 40%)}
+    .switch .knob{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:999px;background:white;transition:transform var(--dur) var(--ease)}
+    .switch[aria-checked="true"] .knob{transform:translateX(20px)}
+
+    /* Enhanced Range Controls */
+    .range-control {
+      position: relative;
+      width: 220px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+    }
+    
+    .range-control input[type="range"] {
+      position: relative;
+      width: 100%;
+      height: 6px;
+      background: transparent;
+      outline: none;
+      border: none;
+      cursor: pointer;
+      z-index: 2;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    
+    /* Custom track styling */
+    .range-control input[type="range"]::-webkit-slider-track {
+      width: 100%;
+      height: 6px;
+      background: linear-gradient(
+        90deg,
+        color-mix(in oklab, var(--accent), transparent 20%) 0%,
+        color-mix(in oklab, var(--accent), transparent 80%) var(--progress, 50%),
+        color-mix(in oklab, var(--panel-strong), white 10%) var(--progress, 50%),
+        var(--panel-strong) 100%
+      );
+      border-radius: 12px;
+      border: 1px solid color-mix(in oklab, var(--stroke), transparent 20%);
+      box-shadow: 
+        inset 0 1px 3px rgba(0,0,0,0.15),
+        inset 0 -1px 0 rgba(255,255,255,0.08);
+      backdrop-filter: blur(4px) saturate(120%);
+      -webkit-backdrop-filter: blur(4px) saturate(120%);
+    }
+    
+    .range-control input[type="range"]::-moz-range-track {
+      width: 100%;
+      height: 6px;
+      background: linear-gradient(
+        90deg,
+        color-mix(in oklab, var(--accent), transparent 20%) 0%,
+        color-mix(in oklab, var(--accent), transparent 80%) var(--progress, 50%),
+        color-mix(in oklab, var(--panel-strong), white 10%) var(--progress, 50%),
+        var(--panel-strong) 100%
+      );
+      border-radius: 12px;
+      border: 1px solid color-mix(in oklab, var(--stroke), transparent 20%);
+      box-shadow: 
+        inset 0 1px 3px rgba(0,0,0,0.15),
+        inset 0 -1px 0 rgba(255,255,255,0.08);
+    }
+    
+    /* Custom thumb styling with Liquid Glass effect */
+    .range-control input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      cursor: grab;
+      
+      /* Liquid Glass thumb */
+      background: 
+        radial-gradient(ellipse 60% 40% at 30% 25%, rgba(255,255,255,0.4), transparent 70%),
+        radial-gradient(ellipse 80% 60% at 70% 75%, rgba(255,255,255,0.15), transparent 60%),
+        linear-gradient(135deg, 
+          color-mix(in oklab, var(--accent), white 20%) 0%,
+          color-mix(in oklab, var(--accent), black 10%) 100%);
+      
+      border: 2px solid color-mix(in oklab, var(--accent), white 30%);
+      
+      box-shadow: 
+        /* Inner glass highlights */
+        inset 0 1px 0 rgba(255,255,255,0.4),
+        inset 1px 0 0 rgba(255,255,255,0.2),
+        inset 0 -1px 0 rgba(0,0,0,0.1),
+        
+        /* Outer depth and glow */
+        0 2px 8px rgba(0,0,0,0.2),
+        0 0 0 1px color-mix(in oklab, var(--accent), transparent 70%),
+        0 0 12px color-mix(in oklab, var(--accent), transparent 60%);
+      
+      backdrop-filter: blur(2px) saturate(130%) brightness(1.1);
+      -webkit-backdrop-filter: blur(2px) saturate(130%) brightness(1.1);
+      
+      transition: 
+        transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1),
+        box-shadow 0.2s cubic-bezier(0.2, 0.7, 0.2, 1),
+        border-color 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+    
+    .range-control input[type="range"]::-moz-range-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      cursor: grab;
+      border: 2px solid color-mix(in oklab, var(--accent), white 30%);
+      
+      background: 
+        radial-gradient(ellipse 60% 40% at 30% 25%, rgba(255,255,255,0.4), transparent 70%),
+        radial-gradient(ellipse 80% 60% at 70% 75%, rgba(255,255,255,0.15), transparent 60%),
+        linear-gradient(135deg, 
+          color-mix(in oklab, var(--accent), white 20%) 0%,
+          color-mix(in oklab, var(--accent), black 10%) 100%);
+      
+      box-shadow: 
+        inset 0 1px 0 rgba(255,255,255,0.4),
+        inset 1px 0 0 rgba(255,255,255,0.2),
+        inset 0 -1px 0 rgba(0,0,0,0.1),
+        0 2px 8px rgba(0,0,0,0.2),
+        0 0 0 1px color-mix(in oklab, var(--accent), transparent 70%),
+        0 0 12px color-mix(in oklab, var(--accent), transparent 60%);
+    }
+    
+    /* Hover effects */
+    .range-control input[type="range"]:hover::-webkit-slider-thumb {
+      transform: scale(1.1);
+      border-color: color-mix(in oklab, var(--accent), white 40%);
+      box-shadow: 
+        inset 0 1px 0 rgba(255,255,255,0.5),
+        inset 1px 0 0 rgba(255,255,255,0.3),
+        inset 0 -1px 0 rgba(0,0,0,0.1),
+        0 3px 12px rgba(0,0,0,0.25),
+        0 0 0 2px color-mix(in oklab, var(--accent), transparent 60%),
+        0 0 16px color-mix(in oklab, var(--accent), transparent 40%);
+    }
+    
+    /* Active/dragging state */
+    .range-control input[type="range"]:active::-webkit-slider-thumb {
+      cursor: grabbing;
+      transform: scale(0.95);
+      border-color: color-mix(in oklab, var(--accent), white 50%);
+      box-shadow: 
+        inset 0 1px 0 rgba(255,255,255,0.3),
+        inset 1px 0 0 rgba(255,255,255,0.15),
+        inset 0 -1px 0 rgba(0,0,0,0.15),
+        0 1px 4px rgba(0,0,0,0.3),
+        0 0 0 1px color-mix(in oklab, var(--accent), transparent 50%),
+        0 0 8px color-mix(in oklab, var(--accent), transparent 50%);
+    }
+
+    dialog#notes{width:min(96vw, 760px);padding:14px}
+    .notes-header{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+    .notes-list{display:grid;grid-template-columns:1fr auto auto;gap:8px;max-height:min(60vh, 540px);overflow:auto}
+    .note-item{display:contents}
+    .note-title{padding:10px;border:1px solid var(--stroke);background:var(--panel);border-radius:12px}
+    .note-meta{align-self:center;color:var(--text-muted);font-size:12px}
+    .note-actions{display:flex;gap:6px;justify-self:end}
+
+    @media (max-width: 760px){ .notes-list{grid-template-columns: 1fr auto} .note-meta{display:none} }
+    @media (max-width: 640px){ .btn .label{display:none} .font-controls{display:none} }
+    @media (max-width: 520px){ .brand{display:none} }
+    @media (max-width: 480px){ header.toolbar{gap:4px;padding:0 6px} .btn{height:26px;padding:0 6px} .btn-icon{padding:0 4px} }
+  </style>
+  <!-- SVG filter noise for liquid-y feel (degrades gracefully) -->
+  <svg width="0" height="0" style="position:absolute">
+    <filter id="lg-wobble" x="-20%" y="-20%" width="140%" height="140%">
+      <feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="2" seed="2" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.2" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+</head>
+<body>
+  <div class="layout">
+    <div class="progress" id="progress"></div>
+    <header class="toolbar lg-surface">
+      <div class="brand"><span class="brand-dot" aria-hidden="true"></span> Canvas de Texto</div>
+
+      <button class="btn" id="btnNotes" title="Notas (⌘O)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18"/><path d="M3 12h18"/><path d="M3 17h12"/></svg>
+        <span class="label">Notas</span>
+      </button>
+      <button class="btn" id="btnNew" title="Nova nota (⌘N)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        <span class="label">Nova</span>
+      </button>
+      <button class="btn" id="btnOpen" title="Abrir arquivo (.txt/.md)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15V8a2 2 0 0 0-2-2h-7"/><path d="M3 15V5a2 2 0 0 1 2-2h7"/><path d="M3 15l4.5-4.5a2 2 0 0 1 2.8 0L15 15"/><path d="M10 15l2-2 2 2"/></svg>
+        <span class="label">Abrir</span>
+      </button>
+      <button class="btn" id="btnSaveFile" title="Salvar como arquivo .txt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+        <span class="label">Salvar</span>
+      </button>
+
+      <div class="spacer"></div>
+
+      <button class="btn" id="btnToggleWrap" title="Quebra automática (Alt+Z)" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h10"/><path d="M21 7h-6"/><path d="M3 12h14"/><path d="M3 17h10"/><path d="m21 17-3 3-3-3"/></svg>
+        <span class="label">Quebra</span>
+      </button>
+      
+      <!-- Controles de Tamanho da Letra -->
+      <div class="font-controls">
+        <button class="btn btn-icon font-btn" id="btnFontDown" title="Diminuir letra (Ctrl+-)" aria-label="Diminuir tamanho da letra">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V4h16v3M9 20h6M12 4v16"/>
+            <path d="m8 14 2-2 2 2"/>
+          </svg>
+        </button>
+        <span class="font-size-display" id="fontSizeDisplay">10</span>
+        <button class="btn btn-icon font-btn" id="btnFontUp" title="Aumentar letra (Ctrl++)" aria-label="Aumentar tamanho da letra">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V4h16v3M9 20h6M12 4v16"/>
+            <path d="m8 10 2 2 2-2"/>
+          </svg>
+        </button>
+      </div>
+      
+      <button class="btn" id="btnToggleLines" title="Números de linha" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h2"/><path d="M3 12h2"/><path d="M3 18h2"/></svg>
+        <span class="label">Linhas</span>
+      </button>
+      <button class="btn" id="btnToggleMini" title="Minimap" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="10" height="14" rx="2"/><rect x="16" y="5" width="5" height="14" rx="2"/></svg>
+        <span class="label">Minimap</span>
+      </button>
+      <button class="btn btn-icon" id="btnSettings" title="Ajustes (⌘,)" aria-haspopup="dialog" aria-controls="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V22a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 20.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06A2 2 0 1 1 7.04 4.3l.06.06A1.65 1.65 0 0 0 8.92 4a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 15 3.6c.41.17.75.43 1.02.77l.06.06a2 2 0 1 1 2.83 2.83l-.06.06c-.34.27-.6.61-.77 1.02.29.69.45 1.44.45 2.22s-.16 1.53-.45 2.22Z"/></svg>
+      </button>
+    </header>
+
+    <main class="editor-shell" id="shell">
+      <aside class="gutter" id="gutter" aria-hidden="true"></aside>
+      <section class="editor-wrap">
+        <textarea id="editor" wrap="off" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Área de edição"></textarea>
+      </section>
+      <aside class="minimap" id="minimap" aria-hidden="true" hidden>
+        <pre id="miniText"></pre>
+        <div class="mini-viewport" id="miniViewport" style="top:0;height:40px"></div>
+      </aside>
+    </main>
+
+    <footer class="status lg-surface">
+      <span class="pill"><strong id="lncol">Ln 1, Col 1</strong></span>
+      <span class="sep"></span>
+      <span id="wordCount">0 palavras</span>
+      <span class="sep"></span>
+      <span id="wrapState">Sem quebra</span>
+      <span class="sep"></span>
+      <span id="noteTitle">—</span>
+    </footer>
+  </div>
+
+  <input type="file" id="file" accept=".txt,.md,.markdown,.rtf,.html,.htm" hidden />
+
+  <!-- Ajustes -->
+  <dialog id="settings" aria-label="Ajustes">
+    <form method="dialog" class="settings-grid">
+      <h3>Ajustes</h3>
+      <label for="fontSize">Tamanho da letra</label>
+      <div class="range-control">
+        <input id="fontSize" type="range" min="8" max="24" value="10" step="1" />
+        <div class="range-track"></div>
+        <div class="range-thumb"></div>
+      </div>
+      <span class="hint" id="fontSizeHint">10 px</span>
+
+      <label for="lineHeight">Altura da linha</label>
+      <div class="range-control">
+        <input id="lineHeight" type="range" min="1.3" max="1.9" value="1.55" step="0.05" />
+        <div class="range-track"></div>
+        <div class="range-thumb"></div>
+      </div>
+      <span class="hint" id="lineHeightHint">1.55</span>
+
+      <label for="padX">Espaçamento interno</label>
+      <div class="range-control">
+        <input id="padX" type="range" min="8" max="40" value="16" step="1" />
+        <div class="range-track"></div>
+        <div class="range-thumb"></div>
+      </div>
+      <span class="hint" id="padXHint">16 px</span>
+
+      <div style="grid-column:1/-1; display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:6px">
+        <label>Quebra automática</label>
+        <div class="switch" id="switchWrap" role="switch" aria-checked="false" tabindex="0"><div class="knob"></div></div>
+        <label>Números de linha</label>
+        <div class="switch" id="switchLines" role="switch" aria-checked="false" tabindex="0"><div class="knob"></div></div>
+        <label>Minimap</label>
+        <div class="switch" id="switchMini" role="switch" aria-checked="false" tabindex="0"><div class="knob"></div></div>
+        <span class="hint" style="margin-left:auto">Sem quebra = editor de código</span>
+      </div>
+
+      <div style="grid-column:1/-1; display:flex; gap:10px; justify-content:flex-end; margin-top:6px">
+        <button class="btn" value="cancel">Fechar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Gerenciador de notas -->
+  <dialog id="notes" aria-label="Notas salvas">
+    <div class="notes-header">
+      <strong style="font-size:1rem">Notas</strong>
+      <div class="spacer"></div>
+      <button class="btn" id="btnDup" title="Duplicar como nova">Duplicar</button>
+      <button class="btn" id="btnDelAll" title="Apagar todas">Apagar todas</button>
+      <button class="btn" value="cancel" onclick="this.closest('dialog').close()">Fechar</button>
+    </div>
+    <div class="notes-list" id="notesList" role="list"></div>
+    <div style="display:flex; justify-content:flex-end; margin-top:10px; gap:8px">
+      <button class="btn" id="btnNewInside">Nova nota</button>
+    </div>
+  </dialog>
+
+  <script>
+    // ====== Elements ======
+    const shell = document.getElementById('shell');
+    const editor = document.getElementById('editor');
+    const gutter = document.getElementById('gutter');
+    const minimap = document.getElementById('minimap');
+    const miniText = document.getElementById('miniText');
+    const miniViewport = document.getElementById('miniViewport');
+
+    const progress = document.getElementById('progress');
+    const lnCol = document.getElementById('lncol');
+    const wordCountEl = document.getElementById('wordCount');
+    const wrapStateEl = document.getElementById('wrapState');
+    const noteTitleEl = document.getElementById('noteTitle');
+
+    const btnNotes = document.getElementById('btnNotes');
+    const btnNew = document.getElementById('btnNew');
+    const btnOpen = document.getElementById('btnOpen');
+    const btnSaveFile = document.getElementById('btnSaveFile');
+    const btnToggleWrap = document.getElementById('btnToggleWrap');
+    const btnToggleLines = document.getElementById('btnToggleLines');
+    const btnToggleMini = document.getElementById('btnToggleMini');
+    const btnSettings = document.getElementById('btnSettings');
+    
+    // Font controls
+    const btnFontDown = document.getElementById('btnFontDown');
+    const btnFontUp = document.getElementById('btnFontUp');
+    const fontSizeDisplay = document.getElementById('fontSizeDisplay');
+
+    const dlgSettings = document.getElementById('settings');
+    const switchWrap = document.getElementById('switchWrap');
+    const switchLines = document.getElementById('switchLines');
+    const switchMini = document.getElementById('switchMini');
+    const fontSize = document.getElementById('fontSize');
+    const lineHeight = document.getElementById('lineHeight');
+    const padX = document.getElementById('padX');
+    const fontSizeHint = document.getElementById('fontSizeHint');
+    const lineHeightHint = document.getElementById('lineHeightHint');
+    const padXHint = document.getElementById('padXHint');
+
+    const dlgNotes = document.getElementById('notes');
+    const notesList = document.getElementById('notesList');
+    const btnDup = document.getElementById('btnDup');
+    const btnDelAll = document.getElementById('btnDelAll');
+    const btnNewInside = document.getElementById('btnNewInside');
+
+    const fileInput = document.getElementById('file');
+
+    // ====== Storage Keys ======
+    const INDEX_KEY = 'notes:index:v1';
+    const CURRENT_KEY = 'notes:current:v1';
+    const SETTINGS_KEY = 'editor:settings:v4'; // v4: sincroniza toolbar <-> switches corretamente
+    const NOTE_KEY = id => `note:${id}`;
+
+    // ===== Utils =====
+    const setVar = (k,v)=> document.documentElement.style.setProperty(k,v);
+    function nowISO(){ return new Date().toISOString(); }
+    function fmtDateTime(d){ const dt = typeof d === 'string' ? new Date(d) : d; const pad = n=> String(n).padStart(2,'0'); return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`; }
+    function firstWords(text, limit=8){ const t=(text||'').replace(/[\r\t ]+/g,' ').trim(); if(!t) return ''; const words = t.split(/\s+/).slice(0,limit).join(' '); return ` • ${words}`; }
+    function makeTitle(text, created){ return `${fmtDateTime(created)}${firstWords(text, 8)}`; }
+    function genId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+
+    function loadIndex(){ return JSON.parse(localStorage.getItem(INDEX_KEY) || '[]'); }
+    function saveIndex(arr){ localStorage.setItem(INDEX_KEY, JSON.stringify(arr)); }
+    function getCurrentId(){ return localStorage.getItem(CURRENT_KEY); }
+    function setCurrentId(id){ localStorage.setItem(CURRENT_KEY, id); }
+    function saveNote(id, text, meta){ localStorage.setItem(NOTE_KEY(id), JSON.stringify({ text, ...meta })); }
+    function loadNote(id){ const j = localStorage.getItem(NOTE_KEY(id)); return j ? JSON.parse(j) : null; }
+    function deleteNoteStorage(id){ localStorage.removeItem(NOTE_KEY(id)); }
+
+    // ===== State =====
+    let currentId = null;
+    let debounceSave = null;
+    const baseTitle = 'Canvas de Texto — Editor v3';
+    let isDirty = false;
+    let lastRenderedLineCount = 0;
+    let wrapOn = false; // single source of truth agora
+    let linesVisible = false;
+    let miniVisible = false;
+
+    function updateDocTitle(){
+      const idx = loadIndex();
+      const meta = currentId ? idx.find(n=>n.id===currentId) : null;
+      const t = (meta && meta.title) ? meta.title : baseTitle;
+      document.title = (isDirty ? '• ' : '') + t;
+    }
+
+    // ===== Notes Ops =====
+    function createNote(initialText=''){
+      const id = genId();
+      const createdAt = nowISO();
+      const updatedAt = createdAt;
+      const title = makeTitle(initialText, new Date(createdAt));
+      const idx = loadIndex();
+      idx.unshift({ id, title, createdAt, updatedAt });
+      saveIndex(idx);
+      saveNote(id, initialText, { createdAt, updatedAt });
+      setCurrentId(id);
+      return id;
+    }
+    function openNote(id){
+      if(currentId){ doSave(); }
+      const item = loadNote(id);
+      if(!item){ alert('Nota não encontrada.'); return; }
+      currentId = id; setCurrentId(id);
+      editor.value = item.text || '';
+      editor.scrollTop = 0; editor.scrollLeft = 0;
+      updateAllMeta();
+      const idx = loadIndex();
+      const meta = idx.find(n=>n.id===id);
+      noteTitleEl.textContent = meta? meta.title : '—';
+      isDirty = false; updateDocTitle();
+      updateMinimap(true); renderGutter(true);
+    }
+    function doSave(){
+      if(!currentId) return;
+      const text = editor.value; const updatedAt = nowISO();
+      const old = loadNote(currentId) || { createdAt: updatedAt };
+      saveNote(currentId, text, { createdAt: old.createdAt, updatedAt });
+      let idx = loadIndex();
+      const first = makeTitle(text, new Date(old.createdAt || updatedAt));
+      idx = idx.filter(n=>n.id!==currentId);
+      idx.unshift({ id: currentId, title: first, createdAt: old.createdAt || updatedAt, updatedAt });
+      saveIndex(idx);
+      noteTitleEl.textContent = first;
+      buildNotesList(); isDirty = false; updateDocTitle();
+    }
+    function deleteNote(id){
+      let idx = loadIndex();
+      idx = idx.filter(n=>n.id!==id); saveIndex(idx);
+      deleteNoteStorage(id);
+      if(currentId===id){
+        if(idx.length){ openNote(idx[0].id); }
+        else { const nid = createNote(''); openNote(nid); }
+      }
+      if (dlgNotes.open) buildNotesList();
+    }
+    function deleteAllNotes(){
+      if(!confirm('Apagar TODAS as notas?')) return;
+      if(!confirm('Tem certeza? Esta ação não pode ser desfeita.')) return;
+      const idx = loadIndex();
+      idx.forEach(n=> deleteNoteStorage(n.id));
+      saveIndex([]); currentId=null; localStorage.removeItem(CURRENT_KEY);
+      const nid = createNote(''); openNote(nid);
+      if (dlgNotes.open) buildNotesList();
+    }
+
+    // ===== UI: Notes Dialog =====
+    function buildNotesList(){
+      const idx = loadIndex();
+      notesList.innerHTML = '';
+      if (!idx.length) {
+        const empty = document.createElement('div');
+        empty.style.gridColumn = '1 / -1'; empty.style.opacity='.7'; empty.style.padding='10px';
+        empty.textContent = 'Nenhuma nota.'; notesList.appendChild(empty); return;
+      }
+      idx.forEach(n=>{
+        const row = document.createElement('div'); row.className='note-item'; row.setAttribute('role','listitem');
+        const title = document.createElement('div'); title.className='note-title'; title.textContent = n.title; title.style.cursor='pointer'; title.onclick = ()=>{ dlgNotes.close(); openNote(n.id); };
+        const meta = document.createElement('div'); meta.className='note-meta'; meta.textContent = `${fmtDateTime(n.updatedAt)} • ${((loadNote(n.id)?.text||'').length/1024).toFixed(1)} KB`;
+        const actions = document.createElement('div'); actions.className='note-actions';
+        const openBtn = document.createElement('button'); openBtn.className='btn'; openBtn.textContent='Abrir'; openBtn.onclick=()=>{ dlgNotes.close(); openNote(n.id); };
+        const delBtn = document.createElement('button'); delBtn.className='btn'; delBtn.textContent='Apagar'; delBtn.onclick=()=> deleteNote(n.id);
+        actions.append(openBtn, delBtn); row.append(title, meta, actions); notesList.appendChild(row);
+      });
+    }
+
+    // ===== Editor Meta =====
+    function updateLnCol(){
+      const pos = editor.selectionStart || 0; 
+      const until = editor.value.slice(0, pos);
+      const lines = until.split('\n'); 
+      const ln = lines.length; // Esta é sempre a linha física (quebra \n)
+      const col = lines[lines.length-1].length + 1;
+      lnCol.textContent = `Ln ${ln}, Col ${col}`;
+      
+      if (linesVisible) {
+        // Destaca se a linha estiver no range renderizado
+        highlightCurrentLineInGutter(ln);
+      }
+    }
+    
+    function highlightCurrentLineInGutter(currentLine) {
+      // Remove destaque anterior
+      document.querySelectorAll('.gutter .ln.current').forEach(el => {
+        el.classList.remove('current');
+      });
+      
+      // Adiciona destaque à linha atual
+      const gutterLines = document.querySelectorAll('.gutter .ln');
+      gutterLines.forEach(el => {
+        if (parseInt(el.textContent) === currentLine) {
+          el.classList.add('current');
+        }
+      });
+    }
+    function updateWordCount(){ const words = editor.value.trim() ? editor.value.trim().split(/\s+/).length : 0; wordCountEl.textContent = `${words.toLocaleString('pt-BR')} ${words===1?'palavra':'palavras'}`; }
+    function updateProgress(){ 
+      const el = editor; 
+      const max = el.scrollHeight - el.clientHeight; 
+      const pct = max > 0 ? (el.scrollTop / max) * 100 : 0; 
+      progress.style.width = pct + '%'; 
+      updateMiniViewport(); 
+      
+      if(linesVisible) {
+        // Renderiza o gutter com sincronização inteligente
+        renderGutter();
+      }
+    }
+    function updateAllMeta(){ updateLnCol(); updateWordCount(); updateProgress(); }
+
+    // ===== Wrap / Lines / Minimap (sincronizados) =====
+    function reflectToggles(){
+      // Toolbar
+      btnToggleWrap.setAttribute('aria-pressed', String(wrapOn));
+      btnToggleLines.setAttribute('aria-pressed', String(linesVisible));
+      btnToggleMini.setAttribute('aria-pressed', String(miniVisible));
+      // Switches
+      switchWrap.setAttribute('aria-checked', String(wrapOn));
+      switchLines.setAttribute('aria-checked', String(linesVisible));
+      switchMini.setAttribute('aria-checked', String(miniVisible));
+    }
+
+    function setWrap(on){
+      wrapOn = !!on;
+      if(wrapOn){ 
+        editor.setAttribute('wrap','soft'); 
+        editor.style.whiteSpace='pre-wrap'; 
+        wrapStateEl.textContent='Com quebra';
+      } else { 
+        editor.setAttribute('wrap','off'); 
+        editor.style.whiteSpace='pre'; 
+        wrapStateEl.textContent='Sem quebra';
+      }
+      
+      // Força re-renderização completa do gutter para o novo modo
+      lastRenderedLineCount = -1; // Force re-render
+      
+      reflectToggles();
+      persistSettings(); 
+      updateMinimap(true); 
+      renderGutter(true);
+      
+      // Atualiza a posição/estado do cursor
+      updateLnCol();
+    }
+    function setLineNumbers(on){
+      linesVisible = !!on;
+      shell.classList.toggle('lines-on', linesVisible);
+      gutter.setAttribute('aria-hidden', String(!linesVisible));
+      
+      if (linesVisible) {
+        // Ativa o contador de linhas
+        renderGutter(true);
+      } else {
+        // Desativa o contador de linhas - apenas limpa o conteúdo
+        gutter.innerHTML = '';
+      }
+      
+      reflectToggles(); 
+      persistSettings();
+    }
+    function setMinimap(on){
+      miniVisible = !!on;
+      shell.classList.toggle('minimap-on', miniVisible);
+      minimap.hidden = !miniVisible; minimap.setAttribute('aria-hidden', String(!miniVisible));
+      reflectToggles(); persistSettings(); updateMinimap(true);
+    }
+
+    // ===== Minimap text + lens =====
+    function updateMinimap(force=false){
+      if(!miniVisible) return;
+      if(!force){ clearTimeout(updateMinimap._t); updateMinimap._t = setTimeout(()=> updateMinimap(true), 120); return; }
+      const text = editor.value;
+      if(text.length > 400000){ miniText.textContent = '[conteúdo grande — minimap simplificado]'; }
+      else { miniText.textContent = text || ' '; }
+      updateMiniViewport();
+    }
+    function updateMiniViewport(){
+      if(!miniVisible) return;
+      const h = minimap.clientHeight;
+      const ratio = editor.clientHeight / Math.max(1, editor.scrollHeight);
+      const lensH = Math.max(24, Math.floor(h * ratio));
+      const top = (editor.scrollTop / Math.max(1, (editor.scrollHeight - editor.clientHeight))) * (h - lensH);
+      miniViewport.style.height = lensH + 'px';
+      miniViewport.style.top = (isFinite(top)? top: 0) + 'px';
+    }
+
+    // Scrub & drag
+    let dragging = false; let dragStartY = 0; let lensStartTop = 0;
+    function scrollFromMinimap(y){
+      const rect = minimap.getBoundingClientRect();
+      const clamped = Math.max(0, Math.min(y - rect.top - (miniViewport.clientHeight/2), rect.height - miniViewport.clientHeight));
+      const pct = clamped / Math.max(1, (rect.height - miniViewport.clientHeight));
+      editor.scrollTop = pct * (editor.scrollHeight - editor.clientHeight);
+      updateProgress();
+    }
+    
+    // Previne seleção de texto durante arrastar
+    function preventTextSelection(e) {
+      if (dragging) {
+        e.preventDefault();
+        return false;
+      }
+    }
+    
+    minimap.addEventListener('pointerdown', (e)=>{ 
+      e.preventDefault(); 
+      e.stopPropagation();
+      minimap.setPointerCapture(e.pointerId); 
+      scrollFromMinimap(e.clientY); 
+      dragging = true;
+      document.body.style.userSelect = 'none'; // Previne seleção durante o arrastar
+    });
+    
+    window.addEventListener('pointermove', (e)=>{ 
+      if(!dragging) return; 
+      e.preventDefault();
+      scrollFromMinimap(e.clientY); 
+    });
+    
+    window.addEventListener('pointerup', (e)=>{ 
+      if (dragging) {
+        dragging = false; 
+        document.body.style.userSelect = ''; // Restaura seleção
+        if (minimap.hasPointerCapture(e.pointerId)) {
+          minimap.releasePointerCapture(e.pointerId);
+        }
+      }
+    });
+    
+    miniViewport.addEventListener('pointerdown', (e)=>{ 
+      e.stopPropagation(); 
+      e.preventDefault();
+      dragging = true; 
+      minimap.setPointerCapture(e.pointerId);
+      document.body.style.userSelect = 'none';
+    });
+    
+    // Previne seleção durante mouse move
+    document.addEventListener('selectstart', preventTextSelection);
+    document.addEventListener('dragstart', preventTextSelection);
+    
+    minimap.addEventListener('wheel', (e)=>{ 
+      if(!miniVisible) return; 
+      e.preventDefault();
+      editor.scrollTop += e.deltaY; 
+      updateProgress(); 
+    }, {passive: false});
+
+    // ===== Wrap metrics (medidor offscreen para alturas por linha) =====
+    const wrapMetrics = {
+      measureEl: null,
+      widthsKey: '',
+      heights: null,      // array de alturas por linha física
+      prefix: null,       // soma prefixada (cumulativa) de alturas
+      total: 0
+    };
+
+    function ensureMeasureEl(){
+      if (wrapMetrics.measureEl) return wrapMetrics.measureEl;
+      const el = document.createElement('div');
+      el.id = 'wrapMeasure';
+      el.style.cssText = [
+        'position:fixed','left:-10000px','top:0','visibility:hidden',
+        'white-space:pre-wrap','word-break:break-word','overflow-wrap:break-word',
+        'tab-size:2'
+      ].join(';');
+      document.body.appendChild(el);
+      wrapMetrics.measureEl = el;
+      return el;
+    }
+
+    function buildWidthsKey(){
+      // chave para invalidar cache quando largura/fonte mudam
+      const cs = getComputedStyle(editor);
+      const padL = parseFloat(cs.paddingLeft)||0;
+      const padR = parseFloat(cs.paddingRight)||0;
+      const contentW = editor.clientWidth - padL - padR;
+      return [
+        'w=', Math.max(0, Math.floor(contentW)),
+        ';font=', cs.font,
+        ';lh=', cs.lineHeight
+      ].join('');
+    }
+
+    function measureWrappedHeights(){
+      const el = ensureMeasureEl();
+      const cs = getComputedStyle(editor);
+      // espelha a tipografia do editor
+      el.style.font = cs.font;
+      el.style.lineHeight = cs.lineHeight;
+      el.style.letterSpacing = cs.letterSpacing;
+      el.style.tabSize = cs.tabSize || '2';
+
+      // largura do conteúdo (sem padding) para simular o wrap do textarea
+      const padL = parseFloat(cs.paddingLeft)||0;
+      const padR = parseFloat(cs.paddingRight)||0;
+      el.style.width = Math.max(0, editor.clientWidth - padL - padR) + 'px';
+
+      const lines = editor.value.split('\n');
+      el.innerHTML = ''; // limpa
+
+      // criamos um bloco por linha física
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < lines.length; i++){
+        const d = document.createElement('div');
+        d.className = 'm-line';
+        // linha vazia precisa de conteúdo para dar altura
+        d.textContent = lines[i].length ? lines[i] : '\u00A0'; // nbsp
+        frag.appendChild(d);
+      }
+      el.appendChild(frag);
+
+      // mede
+      const heights = new Array(lines.length);
+      let total = 0;
+      const prefix = new Array(lines.length);
+      const kids = el.children;
+      for (let i = 0; i < kids.length; i++){
+        const h = kids[i].getBoundingClientRect().height; // px reais (com wrap)
+        heights[i] = h;
+        total += h;
+        prefix[i] = total;
+      }
+
+      wrapMetrics.heights = heights;
+      wrapMetrics.prefix = prefix;
+      wrapMetrics.total = total;
+      wrapMetrics.widthsKey = buildWidthsKey();
+    }
+
+    // busca binária: primeira linha cujo topo acumulado ultrapassa y
+    function lineAtY(y){
+      const pre = wrapMetrics.prefix;
+      let lo = 0, hi = pre.length - 1, ans = pre.length - 1;
+      while (lo <= hi){
+        const mid = (lo + hi) >> 1;
+        if (pre[mid] > y){ ans = mid; hi = mid - 1; }
+        else { lo = mid + 1; }
+      }
+      return ans; // índice (0-based)
+    }
+
+    // ===== Gutter (line numbers) =====
+    function totalLines(){ return (editor.value.match(/\n/g)||[]).length + 1; }
+    
+    // Função para encontrar a linha física baseada na posição do cursor
+    function getPhysicalLineFromPosition(pos) {
+      const textBeforeCursor = editor.value.slice(0, pos);
+      return textBeforeCursor.split('\n').length;
+    }
+    
+    // Função para obter a posição inicial de uma linha física
+    function getLineStartPosition(lineNumber) {
+      if (lineNumber <= 1) return 0;
+      const lines = editor.value.split('\n');
+      let pos = 0;
+      for (let i = 0; i < lineNumber - 1; i++) {
+        pos += lines[i].length + 1; // +1 para o \n
+      }
+      return pos;
+    }
+    
+    function renderGutter(force=false){
+      if(!linesVisible) return;
+      
+      const tl = totalLines(); // Sempre conta apenas linhas físicas (quebras \n)
+      const lh = parseFloat(getComputedStyle(editor).lineHeight);
+      
+      // Comportamentos completamente distintos para wrap vs sem wrap
+      if (wrapOn) {
+        // fallback p/ arquivos gigantes (evita custo alto de medição)
+        const big = editor.value.length > 500000 || tl > 20000;
+        const needMeasure =
+          !wrapMetrics.heights ||
+          wrapMetrics.widthsKey !== buildWidthsKey();
+
+        if (!big && (force || needMeasure)) {
+          measureWrappedHeights();
+        }
+
+        // Se muito grande, renderiza simples (melhor do que quebrar)
+        if (big || !wrapMetrics.heights) {
+          gutter.innerHTML = '';
+          const frag = document.createDocumentFragment();
+          for (let i = 1; i <= tl; i++) {
+            const div = document.createElement('div');
+            div.className = 'ln';
+            div.textContent = i;
+            div.style.height = lh + 'px';
+            div.style.lineHeight = lh + 'px';
+            frag.appendChild(div);
+          }
+          gutter.appendChild(frag);
+          gutter.scrollTop = editor.scrollTop;
+          lastRenderedLineCount = tl;
+          return;
+        }
+
+        // Virtualização por altura real (wrap)
+        const viewTop = editor.scrollTop;
+        const viewH = editor.clientHeight;
+        const viewBottom = viewTop + viewH;
+
+        // Range visível + margem
+        const startIdx = Math.max(0, lineAtY(Math.max(0, viewTop) ) - 3);
+        const endIdx   = Math.min(wrapMetrics.heights.length - 1,
+                                  lineAtY(viewBottom) + 3);
+
+        // container interno absoluto com altura total
+        if (!gutter._inner) {
+          gutter._inner = document.createElement('div');
+          gutter._inner.style.position = 'relative';
+          gutter.appendChild(gutter._inner);
+        }
+        gutter._inner.style.height = wrapMetrics.total + 'px';
+
+        // Re-renderiza somente o range visível
+        gutter._inner.innerHTML = '';
+        const frag = document.createDocumentFragment();
+
+        for (let i = startIdx; i <= endIdx; i++){
+          const div = document.createElement('div');
+          div.className = 'ln';
+          div.textContent = (i + 1); // 1-based no UI
+          div.style.position = 'absolute';
+          const top = i === 0 ? 0 : wrapMetrics.prefix[i - 1];
+          const h = wrapMetrics.heights[i];
+          div.style.top = top + 'px';
+          div.style.height = h + 'px';
+          div.style.lineHeight = h + 'px';
+          div.style.right = '4px';
+          frag.appendChild(div);
+        }
+        gutter._inner.appendChild(frag);
+
+        // Scroll sincronizado (barra oculta)
+        gutter.scrollTop = editor.scrollTop;
+
+        lastRenderedLineCount = tl;
+        return;
+      } else {
+        // MODO SEM WRAP: Gutter sincronizado com editor
+        const virtual = tl > 5000 || editor.value.length > 400000;
+        
+        gutter.style.position = 'relative';
+        gutter.style.overflow = 'hidden';
+
+        if (virtual) {
+          // Renderização virtual para arquivos grandes
+          const scrollTop = editor.scrollTop;
+          const viewHeight = editor.clientHeight;
+          const startLine = Math.max(1, Math.floor(scrollTop / lh) - 2);
+          const endLine = Math.min(tl, Math.ceil((scrollTop + viewHeight) / lh) + 2);
+          
+          if (force || Math.abs(scrollTop - (gutter._lastScrollTop || 0)) > lh) {
+            gutter.innerHTML = '';
+            gutter._lastScrollTop = scrollTop;
+            
+            const frag = document.createDocumentFragment();
+            
+            for (let lineNum = startLine; lineNum <= endLine; lineNum++) {
+              const div = document.createElement('div'); 
+              div.className = 'ln'; 
+              div.textContent = lineNum;
+              div.style.position = 'absolute';
+              div.style.top = ((lineNum - 1) * lh) + 'px';
+              div.style.right = '4px';
+              div.style.height = lh + 'px';
+              div.style.lineHeight = lh + 'px';
+              frag.appendChild(div);
+            }
+            
+            if (frag.children.length > 0) {
+              gutter.appendChild(frag);
+            }
+          }
+        } else {
+          // Renderização normal para arquivos menores
+          if (force || tl !== lastRenderedLineCount) {
+            gutter.innerHTML = '';
+            const frag = document.createDocumentFragment();
+            
+            for (let i = 1; i <= tl; i++) { 
+              const div = document.createElement('div'); 
+              div.className = 'ln'; 
+              div.textContent = i; 
+              div.style.lineHeight = lh + 'px';
+              div.style.height = lh + 'px';
+              div.style.position = 'relative';
+              frag.appendChild(div); 
+            }
+            gutter.appendChild(frag); 
+            lastRenderedLineCount = tl;
+          }
+        }
+        
+        // Sincroniza scroll apenas no modo sem wrap
+        gutter.scrollTop = editor.scrollTop;
+      }
+    }
+
+    // ===== Settings persist =====
+    function persistSettings(){
+      const data = {
+        fs: Number(fontSize.value), lh: Number(lineHeight.value), pad: Number(padX.value),
+        wrap: wrapOn, lines: linesVisible, mini: miniVisible, currentId
+      };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(data));
+    }
+    function restoreSettings(){
+      const s = JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}');
+      const fs = s.fs || 10; // Padrão 10px
+      const lh = s.lh || 1.55;
+      const pad = s.pad || 16; // Reduzido o padrão
+      
+      setVar('--editor-font-size', fs+'px'); 
+      fontSize.value = fs; 
+      fontSizeDisplay.textContent = fs;
+      updateRangeProgress(fontSize, fs, 8, 24);
+      
+      setVar('--line-height', lh); 
+      lineHeight.value = lh;
+      updateRangeProgress(lineHeight, lh, 1.3, 1.9);
+      
+      setVar('--editor-padding', pad+'px'); 
+      padX.value = pad; 
+      padXHint.textContent = pad + ' px';
+      updateRangeProgress(padX, pad, 8, 40);
+      
+      wrapOn = typeof s.wrap==='boolean' ? !!s.wrap : false;
+      linesVisible = typeof s.lines==='boolean' ? !!s.lines : false;
+      miniVisible = typeof s.mini==='boolean' ? !!s.mini : false;
+      reflectToggles();
+      setWrap(wrapOn); // aplica e salva
+      setLineNumbers(linesVisible);
+      setMinimap(miniVisible);
+      if(s.currentId) currentId = s.currentId;
+      updateHints();
+    }
+    function updateHints(){ 
+      fontSizeHint.textContent = fontSize.value+' px'; 
+      lineHeightHint.textContent = Number(lineHeight.value).toFixed(2); 
+      padXHint.textContent = padX.value+' px'; 
+    }
+
+    // Update range visual progress
+    function updateRangeProgress(input, value, min, max) {
+      const progress = ((value - min) / (max - min)) * 100;
+      input.style.setProperty('--progress', progress + '%');
+    }
+
+    // Font size control functions
+    function setFontSize(size) {
+      const clampedSize = Math.max(8, Math.min(24, size));
+      setVar('--editor-font-size', clampedSize + 'px');
+      fontSize.value = clampedSize;
+      fontSizeDisplay.textContent = clampedSize;
+      fontSizeHint.textContent = clampedSize + ' px';
+      updateRangeProgress(fontSize, clampedSize, 8, 24);
+      
+      // Visual feedback
+      fontSizeDisplay.classList.add('changed');
+      setTimeout(() => fontSizeDisplay.classList.remove('changed'), 300);
+      
+      persistSettings();
+      renderGutter(true);
+      updateMinimap(true);
+    }
+
+    function increaseFontSize() {
+      const current = parseInt(fontSize.value);
+      setFontSize(current + 1);
+    }
+
+    function decreaseFontSize() {
+      const current = parseInt(fontSize.value);
+      setFontSize(current - 1);
+    }
+
+    // ===== File open/save =====
+    btnOpen.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', async (e)=>{ const file = e.target.files[0]; if(!file) return; const text = await file.text(); editor.value = text; editor.scrollTop=0; editor.scrollLeft=0; scheduleSave(); updateAllMeta(); e.target.value=''; });
+    btnSaveFile.addEventListener('click', ()=>{ const blob = new Blob([editor.value], {type:'text/plain;charset=utf-8'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'canvas.txt'; a.click(); URL.revokeObjectURL(a.href); });
+
+    // ===== Notes Dialog events =====
+    btnNotes.addEventListener('click', ()=>{ buildNotesList(); dlgNotes.showModal(); });
+    btnNew.addEventListener('click', ()=>{ const id = createNote(''); openNote(id); });
+    btnNewInside.addEventListener('click', ()=>{ const id = createNote(''); openNote(id); buildNotesList(); });
+    btnDup.addEventListener('click', ()=>{ const id = createNote(editor.value); openNote(id); buildNotesList(); });
+    btnDelAll.addEventListener('click', deleteAllNotes);
+
+    // ===== Toolbar toggles (agora independem do estado do switch) =====
+    btnToggleWrap.addEventListener('click', ()=> setWrap(!wrapOn));
+    btnToggleLines.addEventListener('click', ()=> setLineNumbers(!linesVisible));
+    btnToggleMini.addEventListener('click', ()=> setMinimap(!miniVisible));
+
+    // ===== Settings inputs =====
+    btnSettings.addEventListener('click', ()=> dlgSettings.showModal());
+    
+    // Font size controls
+    fontSize.addEventListener('input', ()=>{ 
+      const size = parseInt(fontSize.value);
+      setVar('--editor-font-size', size+'px'); 
+      fontSizeDisplay.textContent = size;
+      updateHints(); 
+      updateRangeProgress(fontSize, size, 8, 24);
+      persistSettings(); 
+      renderGutter(true); 
+      updateMinimap(true); 
+    });
+    
+    lineHeight.addEventListener('input', ()=>{ 
+      const lh = parseFloat(lineHeight.value);
+      setVar('--line-height', lh); 
+      updateHints(); 
+      updateRangeProgress(lineHeight, lh, 1.3, 1.9);
+      persistSettings(); 
+      renderGutter(true); 
+      updateMinimap(true); 
+    });
+    
+    padX.addEventListener('input', ()=>{ 
+      const pad = parseInt(padX.value);
+      setVar('--editor-padding', pad+'px'); 
+      updateHints(); 
+      updateRangeProgress(padX, pad, 8, 40);
+      persistSettings(); 
+    });
+
+    // Toolbar font controls
+    btnFontUp.addEventListener('click', increaseFontSize);
+    btnFontDown.addEventListener('click', decreaseFontSize);
+
+    function toggleSwitch(sw){ const on = !(sw.getAttribute('aria-checked')==='true'); sw.setAttribute('aria-checked', String(on)); return on; }
+    switchWrap.addEventListener('click', ()=> setWrap(toggleSwitch(switchWrap)));
+    switchLines.addEventListener('click', ()=> setLineNumbers(toggleSwitch(switchLines)));
+    switchMini.addEventListener('click', ()=> setMinimap(toggleSwitch(switchMini)));
+    ;['keydown'].forEach(ev=>{
+      switchWrap.addEventListener(ev, e=>{ if(e.key===' '||e.key==='Enter'){ e.preventDefault(); setWrap(toggleSwitch(switchWrap)); }});
+      switchLines.addEventListener(ev, e=>{ if(e.key===' '||e.key==='Enter'){ e.preventDefault(); setLineNumbers(toggleSwitch(switchLines)); }});
+      switchMini.addEventListener(ev, e=>{ if(e.key===' '||e.key==='Enter'){ e.preventDefault(); setMinimap(toggleSwitch(switchMini)); }});
+    });
+
+    // ===== Editor events =====
+    function scheduleSave(){ isDirty = true; updateDocTitle(); clearTimeout(debounceSave); debounceSave = setTimeout(()=>{ doSave(); }, 250); }
+    editor.addEventListener('input', ()=>{ updateWordCount(); scheduleSave(); updateMinimap(); renderGutter(); });
+    editor.addEventListener('scroll', updateProgress, {passive:true});
+    editor.addEventListener('keyup', updateLnCol);
+    editor.addEventListener('click', updateLnCol);
+
+    // Gutter scroll management - comportamento condicional baseado no modo wrap
+    gutter.addEventListener('wheel', (e) => {
+      if (!wrapOn && linesVisible) {
+        // Só permite scroll do gutter no modo sem wrap
+        e.preventDefault();
+        editor.scrollTop += e.deltaY;
+        updateProgress();
+      }
+      // No modo wrap, o evento passa através (comportamento padrão)
+    }, {passive: false});
+
+    // Tab insere \t
+    editor.addEventListener('keydown', (e)=>{
+      if(e.key==='Tab'){
+        e.preventDefault(); const start = editor.selectionStart; const end = editor.selectionEnd; const v = editor.value; editor.value = v.slice(0,start) + '\t' + v.slice(end); editor.selectionStart = editor.selectionEnd = start + 1; editor.dispatchEvent(new Event('input')); updateLnCol();
+      }
+      if(e.altKey && e.key.toLowerCase()==='z'){ e.preventDefault(); setWrap(!wrapOn); }
+      if((e.metaKey||e.ctrlKey) && e.key==='o'){ e.preventDefault(); buildNotesList(); dlgNotes.showModal(); }
+      if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='n'){ e.preventDefault(); const id = createNote(''); openNote(id); }
+      if((e.metaKey||e.ctrlKey) && e.key===','){ e.preventDefault(); dlgSettings.open?dlgSettings.close():dlgSettings.showModal(); }
+      
+      // Font size controls
+      if((e.metaKey||e.ctrlKey) && e.key==='=' || (e.metaKey||e.ctrlKey) && e.key==='+'){ e.preventDefault(); increaseFontSize(); }
+      if((e.metaKey||e.ctrlKey) && e.key==='-'){ e.preventDefault(); decreaseFontSize(); }
+      if((e.metaKey||e.ctrlKey) && e.key==='0'){ e.preventDefault(); setFontSize(10); } // Reset to default
+    });
+
+    // ===== Cross-tab sync =====
+    window.addEventListener('storage', (e)=>{
+      if (e.key === INDEX_KEY || (e.key && e.key.startsWith('note:'))) {
+        if (dlgNotes.open) buildNotesList();
+        if (currentId && e.key === NOTE_KEY(currentId) && document.activeElement !== editor) {
+          const item = loadNote(currentId);
+          if (item && editor.value !== item.text) { editor.value = item.text || ''; updateAllMeta(); isDirty = false; updateDocTitle(); }
+        }
+      }
+      if (e.key === SETTINGS_KEY) restoreSettings();
+    });
+
+    // ===== Init =====
+    (function init(){
+      restoreSettings();
+      // Inicializar progresso visual dos ranges
+      updateRangeProgress(fontSize, parseInt(fontSize.value), 8, 24);
+      updateRangeProgress(lineHeight, parseFloat(lineHeight.value), 1.3, 1.9);
+      updateRangeProgress(padX, parseInt(padX.value), 8, 40);
+      
+      // ResizeObserver para invalidar medições no modo wrap
+      const ro = new ResizeObserver(() => {
+        if (wrapOn && linesVisible) renderGutter(true);
+      });
+      ro.observe(document.querySelector('.editor-wrap'));
+      
+      // carregar nota atual ou criar
+      const idx = loadIndex(); let id = getCurrentId(); if(!id){ id = idx[0]?.id; } if(!id){ id = createNote(''); }
+      openNote(id);
+    })();
+  </script>
+</body>
+</html>
